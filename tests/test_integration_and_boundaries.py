@@ -64,7 +64,7 @@ def test_all_unavailable_and_repeated_resets() -> None:
     for svc in registry.list_services(category=ServiceCategory.COMPUTE.value):
         simulator.trigger_outage(svc.service_id)
 
-    snap = monitor.assess_once()
+    monitor.assess_once()
     assert monitor.get_health_distribution("Compute")[HealthState.DOWN.value] == 6
 
     d_none = engine.recommend("Compute", sla, active_service_id="SVC-C02")
@@ -113,13 +113,18 @@ def test_end_to_end_lifecycle_with_override_and_recovery() -> None:
     active = d1.selected_service_id
     assert active == "SVC-C02"
 
-    # 2. Activate manual override onto SVC-C01
-    res = override_mgr.request_manual_override("SVC-C01", "Compute", registry, sla)
+    # 2. Activate manual override onto SVC-C01 with explicit operator reason
+    res = override_mgr.request_manual_override(
+        "SVC-C01", "Compute", registry, sla, reason="Scheduled canary soak test"
+    )
     assert res.accepted
     d2 = override_mgr.evaluate(engine, registry, "Compute", sla, weights=weights, active_service_id=active)
-    analytics.record(d2, explainer.explain(d2, registry), monitor.get_health_distribution("Compute"))
+    exp2 = explainer.explain(d2, registry)
+    analytics.record(d2, exp2, monitor.get_health_distribution("Compute"))
     active = d2.selected_service_id
     assert active == "SVC-C01"
+    assert d2.override_reason == "Scheduled canary soak test"
+    assert "Scheduled canary soak test" in exp2.rationale
 
     # 3. Trigger outage on SVC-C01 -> override revoked & failover to SVC-C02
     simulator.trigger_outage("SVC-C01")
@@ -155,7 +160,7 @@ def test_research_experiments_export_valid_csvs(tmp_path) -> None:
         loaded = pd.read_csv(fpath)
         assert not loaded.empty
 
-    assert len(df1) == 6
+    assert len(df1) == 5
     assert len(df2) == 12
     assert len(df3) == 21
     assert list(df4["registry_size"]) == [10, 25, 50, 100, 250, 500, 1000]

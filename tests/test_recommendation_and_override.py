@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from src.analytics import AnalyticsTracker
 from src.explainability import ExplainabilityEngine
 from src.failure_simulator import FailureSimulator

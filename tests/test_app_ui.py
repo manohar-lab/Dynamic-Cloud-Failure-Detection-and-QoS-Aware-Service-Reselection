@@ -69,6 +69,8 @@ def test_app_manual_override_and_auto_revocation_on_outage() -> None:
 
     ov_box = next(sb for sb in at.selectbox if sb.label == "Override Target Service")
     ov_box.set_value("SVC-C05")
+    reason_input = next(ti for ti in at.text_input if ti.label == "Override Reason")
+    reason_input.set_value("Operator pinned for canary validation")
     at.run()
 
     _click_button(at, "Apply Override")
@@ -77,6 +79,8 @@ def test_app_manual_override_and_auto_revocation_on_outage() -> None:
     assert at.session_state["override_manager"].mode == ControlMode.MANUAL_OVERRIDE
     assert at.session_state["active_service_id"] == "SVC-C05"
     assert at.session_state["last_decision"].action == DecisionAction.MANUAL_OVERRIDE_ACTIVE
+    assert at.session_state["last_decision"].override_reason == "Operator pinned for canary validation"
+    assert "Operator pinned for canary validation" in at.session_state["last_explanation"].rationale
 
     # Trigger outage on pinned SVC-C05 -> override must auto-revoke and fail over
     fault_box = next(sb for sb in at.selectbox if sb.label == "Target Service for Fault")

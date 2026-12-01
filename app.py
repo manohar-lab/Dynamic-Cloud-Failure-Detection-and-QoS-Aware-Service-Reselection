@@ -1,7 +1,8 @@
-"""Interactive Streamlit Dashboard for Dynamic Cloud Failure Detection and QoS-Aware Service Reselection."""
+"""Cloud Operations Telemetry & Decision Workbench for Dynamic Cloud Failure Detection and QoS-Aware Service Reselection."""
 
 from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 import sys
 from typing import Any
@@ -16,7 +17,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from src.analytics import AnalyticsTracker
-from src.explainability import ExplainabilityEngine
+from src.explainability import ExplainabilityEngine, decision_trigger_label
 from src.failure_simulator import FailureSimulator
 from src.monitoring_engine import HealthState, MonitoringEngine
 from src.override_manager import ControlMode, OverrideManager
@@ -27,11 +28,89 @@ from src.sla_config import SLAConfig
 
 
 HEALTH_COLORS: dict[str, str] = {
-    HealthState.HEALTHY.value: "#2ecc71",
-    HealthState.DEGRADED.value: "#f39c12",
-    HealthState.CRITICAL.value: "#e67e22",
-    HealthState.DOWN.value: "#e74c3c",
+    HealthState.HEALTHY.value: "#10b981",
+    HealthState.DEGRADED.value: "#f59e0b",
+    HealthState.CRITICAL.value: "#f97316",
+    HealthState.DOWN.value: "#ef4444",
 }
+
+WORKBENCH_CSS = """
+<style>
+.block-container {
+    padding-top: 1.5rem;
+    padding-bottom: 2rem;
+}
+.wb-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+    padding-bottom: 0.75rem;
+    margin-bottom: 1rem;
+}
+.wb-title {
+    font-size: 1.55rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin: 0;
+}
+.wb-subtitle {
+    font-size: 0.85rem;
+    opacity: 0.78;
+    margin-top: 0.2rem;
+}
+.wb-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 0.65rem;
+    margin-bottom: 1rem;
+}
+.wb-cell {
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-radius: 10px;
+    padding: 0.7rem 0.85rem;
+    background: rgba(128, 128, 128, 0.06);
+}
+.wb-cell-label {
+    font-size: 0.70rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    opacity: 0.72;
+    margin-bottom: 0.25rem;
+}
+.wb-cell-value {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 1.02rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+.wb-cell-sub {
+    font-size: 0.76rem;
+    opacity: 0.8;
+    margin-top: 0.2rem;
+}
+.wb-pill {
+    display: inline-block;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    margin-right: 0.25rem;
+}
+.pill-healthy { background: rgba(16, 185, 129, 0.16); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.45); }
+.pill-degraded { background: rgba(245, 158, 11, 0.16); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.45); }
+.pill-critical { background: rgba(249, 115, 22, 0.16); color: #f97316; border: 1px solid rgba(249, 115, 22, 0.45); }
+.pill-down { background: rgba(239, 68, 68, 0.16); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.45); }
+.pill-auto { background: rgba(59, 130, 246, 0.16); color: #3b82f6; border: 1px solid rgba(59, 130, 246, 0.45); }
+.pill-manual { background: rgba(168, 85, 247, 0.16); color: #a855f7; border: 1px solid rgba(168, 85, 247, 0.45); }
+.wb-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+</style>
+"""
 
 
 def init_session_state() -> None:
@@ -127,6 +206,7 @@ def build_health_distribution_chart(distribution: dict[str, int]) -> go.Figure:
         title="Service Health Distribution",
         xaxis_title="Health State",
         yaxis_title="Service Count",
+        yaxis=dict(dtick=1, rangemode="tozero"),
         height=320,
         margin=dict(l=20, r=20, t=45, b=20),
     )
@@ -145,28 +225,28 @@ def build_metric_breakdown_chart(decision: RecommendationDecision) -> go.Figure:
         weighted_vals = [sel.weighted_contributions[m] for m in metrics]
         fig.add_trace(
             go.Bar(
-                name="Normalized Score (0-1)",
+                name="Normalized Score q_i(s)",
                 x=labels,
                 y=norm_vals,
-                marker_color="#3498db",
-                text=[f"{v:.3f}" for v in norm_vals],
+                marker_color="#3b82f6",
+                text=[f"{v:.4f}" for v in norm_vals],
                 textposition="auto",
             )
         )
         fig.add_trace(
             go.Bar(
-                name="Weighted Contribution",
+                name="Weighted Contribution w_i·q_i(s)",
                 x=labels,
                 y=weighted_vals,
-                marker_color="#2ecc71",
-                text=[f"{v:.3f}" for v in weighted_vals],
+                marker_color="#10b981",
+                text=[f"{v:.4f}" for v in weighted_vals],
                 textposition="auto",
             )
         )
     fig.update_layout(
-        title="Selected Service Normalized & Weighted QoS Breakdown",
+        title="Winner Per-Metric Utility Breakdown",
         barmode="group",
-        yaxis=dict(range=[0, 1.05], title="Score"),
+        yaxis=dict(range=[0, 1.08], title="Utility (0.0000 - 1.0000)"),
         height=320,
         margin=dict(l=20, r=20, t=45, b=20),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
@@ -177,7 +257,7 @@ def build_metric_breakdown_chart(decision: RecommendationDecision) -> go.Figure:
 def build_selected_vs_alternative_chart(decision: RecommendationDecision) -> go.Figure:
     """Create a grouped comparison chart between Selected Service and Best Alternative."""
     metrics = ["latency", "cost", "availability", "reliability"]
-    labels = ["Latency", "Cost", "Availability", "Reliability", "Total Q(s)"]
+    labels = ["Latency", "Cost", "Availability", "Reliability", "Aggregate Q(s)"]
     fig = go.Figure()
 
     if decision.selected_breakdown is not None:
@@ -188,7 +268,7 @@ def build_selected_vs_alternative_chart(decision: RecommendationDecision) -> go.
                 name=f"Selected: {sel.service_id}",
                 x=labels,
                 y=sel_vals,
-                marker_color="#1f77b4",
+                marker_color="#10b981",
                 text=[f"{v:.3f}" for v in sel_vals],
                 textposition="auto",
             )
@@ -201,15 +281,15 @@ def build_selected_vs_alternative_chart(decision: RecommendationDecision) -> go.
                 name=f"Best Alt: {alt.service_id}",
                 x=labels,
                 y=alt_vals,
-                marker_color="#95a5a6",
+                marker_color="#8b5cf6",
                 text=[f"{v:.3f}" for v in alt_vals],
                 textposition="auto",
             )
         )
     fig.update_layout(
-        title="Selected vs. Best Alternative Comparison",
+        title="Selected vs. Best Alternative Profile",
         barmode="group",
-        yaxis=dict(range=[0, 1.08], title="Normalized Score"),
+        yaxis=dict(range=[0, 1.1], title="Normalized Score"),
         height=320,
         margin=dict(l=20, r=20, t=45, b=20),
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
@@ -231,9 +311,9 @@ def build_trend_chart(analytics: AnalyticsTracker) -> go.Figure:
             go.Scatter(
                 x=cycles,
                 y=qos_scores,
-                name="Active QoS Q(s)",
+                name="Active Q(s)",
                 mode="lines+markers",
-                line=dict(color="#2ecc71", width=2.5),
+                line=dict(color="#10b981", width=2.5),
             ),
             secondary_y=False,
         )
@@ -243,7 +323,7 @@ def build_trend_chart(analytics: AnalyticsTracker) -> go.Figure:
                 y=best_scores,
                 name="Best Eligible Q(s)",
                 mode="lines",
-                line=dict(color="#3498db", dash="dot", width=2),
+                line=dict(color="#3b82f6", dash="dot", width=2),
             ),
             secondary_y=False,
         )
@@ -253,7 +333,7 @@ def build_trend_chart(analytics: AnalyticsTracker) -> go.Figure:
                 y=latencies,
                 name="Active Latency (ms)",
                 mode="lines+markers",
-                line=dict(color="#e67e22", width=2),
+                line=dict(color="#f59e0b", width=2),
             ),
             secondary_y=True,
         )
@@ -271,13 +351,13 @@ def build_trend_chart(analytics: AnalyticsTracker) -> go.Figure:
 
 
 def render_sidebar() -> dict[str, Any]:
-    """Render sidebar controls for SLA, QoS weights, stability, monitoring, override, and faults."""
+    """Render sidebar control rail for SLA, QoS weights, stability, monitoring, override, and faults."""
     registry: ServiceRegistry = st.session_state.registry
     simulator: FailureSimulator = st.session_state.simulator
     override_manager: OverrideManager = st.session_state.override_manager
 
     with st.sidebar:
-        st.header("Control Plane")
+        st.header("Operations Control Rail")
 
         category = st.selectbox(
             "Service Category",
@@ -287,7 +367,7 @@ def render_sidebar() -> dict[str, Any]:
         )
         st.session_state.active_category = category
 
-        st.subheader("SLA Thresholds")
+        st.subheader("Hard SLA Thresholds")
         max_latency_ms = st.slider("Max Allowed Latency (ms)", min_value=10.0, max_value=300.0, value=150.0, step=5.0)
         min_availability_pct = st.slider(
             "Min Required Availability (%)", min_value=90.0, max_value=99.99, value=99.0, step=0.1
@@ -309,20 +389,18 @@ def render_sidebar() -> dict[str, Any]:
         w_rel = st.slider("Reliability Weight", min_value=0.0, max_value=1.0, value=0.20, step=0.05)
         weights = QoSWeights(latency=w_lat, cost=w_cost, availability=w_avail, reliability=w_rel)
         if w_lat + w_cost + w_avail + w_rel == 0.0:
-            st.caption("All weights set to 0 -> falling back to equal weights (0.25 each).")
+            st.caption("All weights set to 0 -> equal-weight fallback (`0.25` each).")
         else:
             st.caption(
-                f"Normalized weights: L={weights.latency:.2f}, C={weights.cost:.2f}, "
-                f"A={weights.availability:.2f}, R={weights.reliability:.2f}"
+                f"Normalized: `L={weights.latency:.2f}` · `C={weights.cost:.2f}` · "
+                f"`A={weights.availability:.2f}` · `R={weights.reliability:.2f}`"
             )
 
-        st.subheader("Hysteresis & Cooldown")
+        st.subheader("Stability & Monitoring")
         hysteresis_threshold = st.slider(
-            "Hysteresis Threshold", min_value=0.0, max_value=0.30, value=0.05, step=0.01
+            "Hysteresis Threshold (ΔQoS)", min_value=0.0, max_value=0.30, value=0.05, step=0.01
         )
-        cooldown_cycles = st.number_input("Cooldown Cycles", min_value=0, max_value=20, value=2, step=1)
-
-        st.subheader("Periodic Monitoring")
+        cooldown_cycles = st.number_input("Cooldown Steps (cycles)", min_value=0, max_value=20, value=2, step=1)
         monitoring_enabled = st.toggle("Enable Periodic Monitoring", value=False, key="ui_monitoring_enabled")
         monitoring_interval = st.slider("Monitoring Interval (s)", min_value=1, max_value=15, value=3, step=1)
         run_cycle_clicked = st.button("Run Monitoring Cycle", use_container_width=True)
@@ -337,18 +415,25 @@ def render_sidebar() -> dict[str, Any]:
             format_func=lambda sid: service_labels.get(sid, sid),
             key="ui_override_target",
         )
+        override_reason = st.text_input(
+            "Override Reason",
+            placeholder="e.g., Planned maintenance on primary node",
+            key="ui_override_reason",
+        )
         col_ov1, col_ov2 = st.columns(2)
         apply_override_clicked = col_ov1.button("Apply Override", use_container_width=True)
         release_override_clicked = col_ov2.button("Automatic", use_container_width=True)
 
         if apply_override_clicked and override_target:
-            res = override_manager.request_manual_override(override_target, category, registry, sla_config)
+            res = override_manager.request_manual_override(
+                override_target, category, registry, sla_config, reason=override_reason
+            )
             st.session_state.override_feedback = ("success" if res.accepted else "error", "; ".join(res.reasons))
         if release_override_clicked:
             res = override_manager.release_manual_override()
             st.session_state.override_feedback = ("info", "; ".join(res.reasons))
 
-        st.subheader("Fault Injection Simulator")
+        st.subheader("Failure Injection Simulator")
         fault_target = st.selectbox(
             "Target Service for Fault",
             options=service_options,
@@ -405,8 +490,106 @@ def render_sidebar() -> dict[str, Any]:
     }
 
 
+def render_decision_stability_strip(
+    decision: RecommendationDecision,
+    explanation: Any,
+    monitor: MonitoringEngine,
+    override_manager: OverrideManager,
+    health_dist: dict[str, int],
+) -> None:
+    """Render the live decision & stability telemetry strip at the top of the workbench."""
+    trigger_label = decision_trigger_label(decision.action)
+
+    if decision.selected_breakdown is not None:
+        sel = decision.selected_breakdown
+        active_html = f"{escape(sel.service_id)} · Q={sel.total_score:.4f}"
+        active_sub = escape(sel.service_name)
+    else:
+        active_html = '<span class="wb-pill pill-down">NO ELIGIBLE SERVICE</span>'
+        active_sub = "All candidates failed SLA or outage checks"
+
+    mode_pill_cls = "pill-manual" if override_manager.mode == ControlMode.MANUAL_OVERRIDE else "pill-auto"
+    mode_html = f'<span class="wb-pill {mode_pill_cls}">{escape(override_manager.mode.value)}</span>'
+    if decision.override_revoked:
+        mode_sub = "Auto-revoked on SLA/outage"
+    elif decision.override_reason:
+        mode_sub = escape(decision.override_reason[:38])
+    else:
+        mode_sub = f"Category: {escape(decision.category)}"
+
+    if decision.score_improvement is not None and decision.action in (
+        DecisionAction.RETAINED_HYSTERESIS,
+        DecisionAction.RETAINED_COOLDOWN,
+        DecisionAction.QOS_SWITCH,
+    ):
+        delta_txt = f"Δ{decision.score_improvement:+.4f}"
+        delta_sub = f"vs. threshold {decision.hysteresis_threshold:.4f}"
+    elif explanation.score_margin is not None:
+        delta_txt = f"{explanation.score_margin:+.4f}"
+        delta_sub = f"Lead over {escape(explanation.best_alternative_id or 'N/A')} (req {decision.hysteresis_threshold:.2f})"
+    else:
+        delta_txt = "N/A"
+        delta_sub = f"Threshold {decision.hysteresis_threshold:.4f}"
+
+    if decision.is_emergency:
+        cd_txt = "BYPASSED"
+        cd_sub = "Emergency failover overrides cooldown"
+    elif decision.cooldown_remaining_cycles > 0:
+        cd_txt = f"COOLING ({decision.cooldown_remaining_cycles})"
+        cd_sub = f"{decision.cooldown_remaining_cycles} cycle(s) of {decision.cooldown_cycles}"
+    else:
+        cd_txt = "READY"
+        cd_sub = f"Window: {decision.cooldown_cycles} cycle(s)"
+
+    health_pills = (
+        f'<span class="wb-pill pill-healthy">H:{health_dist["HEALTHY"]}</span>'
+        f'<span class="wb-pill pill-degraded">D:{health_dist["DEGRADED"]}</span>'
+        f'<span class="wb-pill pill-critical">C:{health_dist["CRITICAL"]}</span>'
+        f'<span class="wb-pill pill-down">X:{health_dist["DOWN"]}</span>'
+    )
+    ts_short = monitor.last_assessed_at[11:19] + " UTC" if monitor.last_assessed_at else "Pending"
+
+    st.markdown(
+        f"""
+        <div class="wb-strip">
+            <div class="wb-cell">
+                <div class="wb-cell-label">Active Service</div>
+                <div class="wb-cell-value">{active_html}</div>
+                <div class="wb-cell-sub">{active_sub}</div>
+            </div>
+            <div class="wb-cell">
+                <div class="wb-cell-label">Operating Mode</div>
+                <div class="wb-cell-value">{mode_html}</div>
+                <div class="wb-cell-sub">{mode_sub}</div>
+            </div>
+            <div class="wb-cell">
+                <div class="wb-cell-label">Decision Trigger</div>
+                <div class="wb-cell-value">{escape(trigger_label)}</div>
+                <div class="wb-cell-sub wb-mono">{escape(decision.action.value)}</div>
+            </div>
+            <div class="wb-cell">
+                <div class="wb-cell-label">QoS Margin vs. Hysteresis</div>
+                <div class="wb-cell-value">{escape(delta_txt)}</div>
+                <div class="wb-cell-sub">{delta_sub}</div>
+            </div>
+            <div class="wb-cell">
+                <div class="wb-cell-label">Cooldown Status</div>
+                <div class="wb-cell-value">{escape(cd_txt)}</div>
+                <div class="wb-cell-sub">{escape(cd_sub)}</div>
+            </div>
+            <div class="wb-cell">
+                <div class="wb-cell-label">Monitoring Telemetry</div>
+                <div class="wb-cell-value">Cycle #{monitor.cycle_count}</div>
+                <div class="wb-cell-sub">{health_pills}<br/>{escape(ts_short)}</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def render_dashboard_body(params: dict[str, Any]) -> None:
-    """Render KPIs, decision cards, charts, ranked tables, and audit/event logs."""
+    """Render stability strip, KPIs, explainability cards, charts, unified candidate matrix, and filterable audit logs."""
     registry: ServiceRegistry = st.session_state.registry
     monitor: MonitoringEngine = st.session_state.monitor
     analytics: AnalyticsTracker = st.session_state.analytics
@@ -426,30 +609,32 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
     health_dist = monitor.get_health_distribution(category=category)
     kpis = analytics.get_kpi_summary()
 
+    render_decision_stability_strip(decision, explanation, monitor, override_manager, health_dist)
+
     # KPI Row
     k1, k2, k3, k4, k5 = st.columns(5)
     if decision.selected_breakdown is not None:
         sel = decision.selected_breakdown
-        k1.metric("Active Service", f"{sel.service_id}", f"{sel.service_name}")
-        k2.metric("Active QoS Score", f"{sel.total_score:.4f}", f"Action: {decision.action.value}")
+        k1.metric("Active Service", sel.service_id, sel.service_name)
+        k2.metric("Utility Score Q(s)", f"{sel.total_score:.4f}", f"Latency: {sel.raw_metrics['latency']:.1f} ms")
     else:
         k1.metric("Active Service", "NONE", "No Eligible Service")
-        k2.metric("Active QoS Score", "N/A", "SLA/Outage Block")
+        k2.metric("Utility Score Q(s)", "N/A", "SLA / Outage Block")
 
-    k3.metric("Control Mode", override_manager.mode.value, f"Cycle #{decision.cycle}")
+    k3.metric("Control Mode", override_manager.mode.value, f"Decision #{decision.cycle}")
     k4.metric(
-        "Category Health (H / D / C / X)",
-        f"{health_dist['HEALTHY']} / {health_dist['DEGRADED']} / {health_dist['CRITICAL']} / {health_dist['DOWN']}",
-        f"Monitor Cycles: {monitor.cycle_count}",
+        "Eligible / Total",
+        f"{len(decision.ranked_candidates)} / {len(decision.ranked_candidates) + len(decision.disqualified_services)}",
+        f"Disqualified: {len(decision.disqualified_services)}",
     )
     k5.metric(
-        "Reselections / Emergency",
+        "Switches / Failovers",
         f"{kpis['total_switches']} / {kpis['emergency_failovers']}",
-        f"Hyst Retentions: {kpis['hysteresis_retentions']}",
+        f"Hyst Holds: {kpis['hysteresis_retentions']} · Revoked: {kpis['override_revocations']}",
     )
 
-    # Decision Explainability Banner & Comparison Card
-    st.subheader("Decision Explainability & Rationale")
+    # Decision Explainability Banner & Comparison Table
+    st.subheader("Decision Explainability & Candidate Comparison")
     if decision.action == DecisionAction.NO_ELIGIBLE_SERVICE:
         st.error(explanation.rationale)
     elif decision.is_emergency or decision.override_revoked:
@@ -459,26 +644,45 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
     else:
         st.info(explanation.rationale)
 
-    if explanation.comparison_rows:
-        comp_df = pd.DataFrame(
+    col_comp, col_bounds = st.columns([1.45, 1.0])
+    with col_comp:
+        st.markdown("**Prior vs. Selected vs. Best Alternative**")
+        if explanation.comparison_rows:
+            comp_df = pd.DataFrame(
+                [
+                    {
+                        "Role": r.role,
+                        "Service ID": r.service_id,
+                        "Name": r.service_name,
+                        "Status": r.operational_status,
+                        "Q(s) [0-1]": f"{r.total_score:.4f}" if r.total_score is not None else "N/A",
+                        "Latency (ms)": f"{r.latency:.2f}" if r.latency is not None else "N/A",
+                        "Cost ($/call)": f"{r.cost:.4f}" if r.cost is not None else "N/A",
+                        "Avail (%)": f"{r.availability:.3f}" if r.availability is not None else "N/A",
+                        "Rel (%)": f"{r.reliability:.3f}" if r.reliability is not None else "N/A",
+                    }
+                    for r in explanation.comparison_rows
+                ]
+            )
+            st.dataframe(comp_df, use_container_width=True, hide_index=True)
+        else:
+            st.info("No eligible candidates to compare.")
+
+    with col_bounds:
+        st.markdown("**Immutable Baseline Bounds (`min` / `max`)**")
+        bounds = registry.get_baseline_bounds(category)
+        bounds_df = pd.DataFrame(
             [
-                {
-                    "Role": r.role,
-                    "Service ID": r.service_id,
-                    "Name": r.service_name,
-                    "Status": r.operational_status,
-                    "QoS Score": round(r.total_score, 4) if r.total_score is not None else None,
-                    "Latency (ms)": round(r.latency, 2) if r.latency is not None else None,
-                    "Cost": round(r.cost, 4) if r.cost is not None else None,
-                    "Availability (%)": round(r.availability, 3) if r.availability is not None else None,
-                    "Reliability (%)": round(r.reliability, 3) if r.reliability is not None else None,
-                }
-                for r in explanation.comparison_rows
+                {"Metric": "Latency (ms)", "Baseline Min": bounds.latency.min_val, "Baseline Max": bounds.latency.max_val},
+                {"Metric": "Cost ($/call)", "Baseline Min": bounds.cost.min_val, "Baseline Max": bounds.cost.max_val},
+                {"Metric": "Availability (%)", "Baseline Min": bounds.availability.min_val, "Baseline Max": bounds.availability.max_val},
+                {"Metric": "Reliability (%)", "Baseline Min": bounds.reliability.min_val, "Baseline Max": bounds.reliability.max_val},
             ]
         )
-        st.dataframe(comp_df, use_container_width=True, hide_index=True)
+        st.dataframe(bounds_df, use_container_width=True, hide_index=True)
 
-    # Plotly Charts
+    # Interactive Plotly Charts
+    st.subheader("Telemetry & QoS Visual Analytics")
     c1, c2 = st.columns(2)
     with c1:
         st.plotly_chart(build_health_distribution_chart(health_dist), use_container_width=True)
@@ -491,15 +695,60 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
     with c4:
         st.plotly_chart(build_trend_chart(analytics), use_container_width=True)
 
-    # Ranked Candidates & Disqualifications
-    tab_ranked, tab_disq, tab_audit, tab_events = st.tabs(
+    # Candidate Matrix & Audit Tabs
+    tab_matrix, tab_ranked, tab_disq, tab_audit, tab_events = st.tabs(
         [
-            f"Ranked Candidates ({len(decision.ranked_candidates)})",
-            f"Disqualified Services ({len(decision.disqualified_services)})",
+            f"Candidate Matrix ({len(decision.ranked_candidates) + len(decision.disqualified_services)})",
+            f"Ranked Eligible ({len(decision.ranked_candidates)})",
+            f"Disqualified ({len(decision.disqualified_services)})",
             f"Decision Audit Log ({len(analytics.get_audit_records())})",
             f"Health Transitions & Faults ({len(monitor.get_event_history())})",
         ]
     )
+
+    with tab_matrix:
+        states = monitor.get_current_states()
+        matrix_rows = []
+        for rank, bd in enumerate(decision.ranked_candidates, start=1):
+            if bd.service_id == decision.selected_service_id:
+                role = "ACTIVE WINNER"
+            elif decision.best_alternative_breakdown and bd.service_id == decision.best_alternative_breakdown.service_id:
+                role = "BEST ALTERNATIVE"
+            else:
+                role = "ELIGIBLE"
+            matrix_rows.append(
+                {
+                    "Rank": str(rank),
+                    "Role": role,
+                    "Service ID": bd.service_id,
+                    "Name": bd.service_name,
+                    "Health": states.get(bd.service_id, HealthState.HEALTHY).value,
+                    "Latency (ms)": f"{bd.raw_metrics['latency']:.2f}",
+                    "Cost ($/call)": f"{bd.raw_metrics['cost']:.4f}",
+                    "Avail (%)": f"{bd.raw_metrics['availability']:.3f}",
+                    "Rel (%)": f"{bd.raw_metrics['reliability']:.3f}",
+                    "Q(s) [0-1]": f"{bd.total_score:.4f}",
+                    "Eligibility / Rationale": "Compliant & Operational",
+                }
+            )
+        for sid, rec in sorted(decision.disqualified_services.items()):
+            svc = registry.get_service(sid)
+            matrix_rows.append(
+                {
+                    "Rank": "—",
+                    "Role": "DISQUALIFIED",
+                    "Service ID": sid,
+                    "Name": rec.service_name,
+                    "Health": states.get(sid, HealthState.DOWN).value,
+                    "Latency (ms)": f"{svc.latency:.2f}",
+                    "Cost ($/call)": f"{svc.cost:.4f}",
+                    "Avail (%)": f"{svc.availability:.3f}",
+                    "Rel (%)": f"{svc.reliability:.3f}",
+                    "Q(s) [0-1]": "N/A",
+                    "Eligibility / Rationale": rec.summary,
+                }
+            )
+        st.dataframe(pd.DataFrame(matrix_rows), use_container_width=True, hide_index=True)
 
     with tab_ranked:
         if decision.ranked_candidates:
@@ -513,15 +762,15 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
                         "Name": bd.service_name,
                         "Health": states.get(bd.service_id, HealthState.HEALTHY).value,
                         "Latency (ms)": round(bd.raw_metrics["latency"], 2),
-                        "Cost": round(bd.raw_metrics["cost"], 4),
+                        "Cost ($/call)": round(bd.raw_metrics["cost"], 4),
                         "Availability (%)": round(bd.raw_metrics["availability"], 3),
                         "Reliability (%)": round(bd.raw_metrics["reliability"], 3),
-                        "Norm Lat": round(bd.normalized_scores["latency"], 3),
-                        "Norm Cost": round(bd.normalized_scores["cost"], 3),
-                        "Norm Avail": round(bd.normalized_scores["availability"], 3),
-                        "Norm Rel": round(bd.normalized_scores["reliability"], 3),
+                        "q_lat": round(bd.normalized_scores["latency"], 4),
+                        "q_cost": round(bd.normalized_scores["cost"], 4),
+                        "q_avail": round(bd.normalized_scores["availability"], 4),
+                        "q_rel": round(bd.normalized_scores["reliability"], 4),
                         "Total Q(s)": round(bd.total_score, 4),
-                        "Selected": "ACTIVE" if bd.service_id == decision.selected_service_id else "",
+                        "Status": "ACTIVE" if bd.service_id == decision.selected_service_id else "",
                     }
                 )
             st.dataframe(pd.DataFrame(ranked_rows), use_container_width=True, hide_index=True)
@@ -552,6 +801,28 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
     with tab_audit:
         audit_records = analytics.get_audit_records()
         if audit_records:
+            f1, f2, f3 = st.columns([1.2, 1.2, 0.8])
+            action_options = ["ALL"] + sorted({r.action for r in audit_records})
+            service_options_filter = ["ALL"] + sorted(
+                {r.selected_service_id for r in audit_records if r.selected_service_id}
+                | {r.prior_service_id for r in audit_records if r.prior_service_id}
+            )
+            filter_action = f1.selectbox("Filter by Trigger / Action", options=action_options, key="audit_action_filter")
+            filter_service = f2.selectbox("Filter by Service ID", options=service_options_filter, key="audit_service_filter")
+            emergency_only = f3.checkbox("Emergency / Revoked Only", value=False, key="audit_emergency_filter")
+
+            filtered_records = [
+                r
+                for r in reversed(audit_records)
+                if (filter_action == "ALL" or r.action == filter_action)
+                and (
+                    filter_service == "ALL"
+                    or r.selected_service_id == filter_service
+                    or r.prior_service_id == filter_service
+                )
+                and (not emergency_only or r.is_emergency or r.override_revoked)
+            ]
+
             audit_df = pd.DataFrame(
                 [
                     {
@@ -561,19 +832,19 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
                         "Action": r.action,
                         "Prior": r.prior_service_id,
                         "Selected": r.selected_service_id,
-                        "Score": round(r.selected_score, 4) if r.selected_score is not None else None,
+                        "Q(s)": round(r.selected_score, 4) if r.selected_score is not None else None,
                         "Margin": round(r.score_margin, 4) if r.score_margin is not None else None,
                         "Emergency": r.is_emergency,
                         "Override Revoked": r.override_revoked,
                         "Rationale": r.rationale,
                         "Timestamp": r.timestamp,
                     }
-                    for r in reversed(audit_records)
+                    for r in filtered_records
                 ]
             )
             st.dataframe(audit_df, use_container_width=True, hide_index=True)
             st.download_button(
-                "Download Audit Log CSV",
+                "Download Filtered Audit Log CSV",
                 data=audit_df.to_csv(index=False).encode("utf-8"),
                 file_name="qos_reselection_audit_log.csv",
                 mime="text/csv",
@@ -626,16 +897,26 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
 def main() -> None:
     """Streamlit application entry point."""
     st.set_page_config(
-        page_title="Dynamic Cloud Failure Detection & QoS Reselection",
+        page_title="Cloud Telemetry & QoS Decision Workbench",
         page_icon="☁️",
         layout="wide",
     )
+    st.markdown(WORKBENCH_CSS, unsafe_allow_html=True)
     init_session_state()
 
-    st.title("Dynamic Cloud Failure Detection & QoS-Aware Service Reselection")
-    st.caption(
-        "Deterministic constraint-first SLA filtering, immutable baseline normalization, "
-        "hysteresis-stabilized reselection, and automated emergency failover."
+    st.markdown(
+        """
+        <div class="wb-header">
+            <div>
+                <h1 class="wb-title">Dynamic Cloud Failure Detection &amp; QoS-Aware Service Reselection</h1>
+                <div class="wb-subtitle">
+                    Cloud Operations Telemetry &amp; Decision Workbench · Constraint-First SLA Gate ·
+                    Immutable Baseline Normalization · Hysteresis &amp; Emergency Failover
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
 
     params = render_sidebar()
