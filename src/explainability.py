@@ -44,6 +44,22 @@ class DecisionExplanation:
     rejection_summaries: dict[str, str]
 
 
+def decision_trigger_label(action: DecisionAction) -> str:
+    """Map DecisionAction enum to a clear operator-facing trigger classification."""
+    labels = {
+        DecisionAction.INITIAL_SELECTION: "Baseline Optimization",
+        DecisionAction.RETAINED_BEST: "Baseline Optimization",
+        DecisionAction.RETAINED_HYSTERESIS: "Hysteresis Hold",
+        DecisionAction.RETAINED_COOLDOWN: "Cooldown Hold",
+        DecisionAction.QOS_SWITCH: "Normal Reselection",
+        DecisionAction.EMERGENCY_RESELECTION: "Emergency SLA/Outage Failover",
+        DecisionAction.MANUAL_OVERRIDE_ACTIVE: "Manual Override Active",
+        DecisionAction.OVERRIDE_REVOKED_FAILOVER: "Manual Override Revoked",
+        DecisionAction.NO_ELIGIBLE_SERVICE: "No Eligible Service",
+    }
+    return labels.get(action, action.value)
+
+
 class ExplainabilityEngine:
     """Generates transparent explanations and comparison tables from RecommendationDecision outputs."""
 
@@ -188,9 +204,10 @@ class ExplainabilityEngine:
                 f"Bypassed hysteresis/cooldown and failed over to {sel_label} (QoS score {sel_score_txt}).{prior_reason}"
             )
         if action == DecisionAction.MANUAL_OVERRIDE_ACTIVE:
+            reason_suffix = f" Operator reason: {decision.override_reason}." if decision.override_reason else ""
             return (
                 f"Manual override pinned {sel_label} (QoS score {sel_score_txt}, "
-                f"margin vs. {alt_label}: {margin_txt}); operational and SLA checks passed."
+                f"margin vs. {alt_label}: {margin_txt}); operational and SLA checks passed.{reason_suffix}"
             )
         if action == DecisionAction.OVERRIDE_REVOKED_FAILOVER:
             return (

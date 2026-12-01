@@ -37,6 +37,7 @@ class OverrideManager:
         self._mode: ControlMode = ControlMode.AUTOMATIC
         self._manual_service_id: str | None = None
         self._manual_category: str | None = None
+        self._manual_reason: str | None = None
 
     @property
     def mode(self) -> ControlMode:
@@ -52,6 +53,11 @@ class OverrideManager:
     def manual_category(self) -> str | None:
         with self._lock:
             return self._manual_category
+
+    @property
+    def manual_reason(self) -> str | None:
+        with self._lock:
+            return self._manual_reason
 
     def validate_target(
         self,
@@ -81,6 +87,7 @@ class OverrideManager:
         category: str,
         registry: ServiceRegistry,
         sla_config: SLAConfig,
+        reason: str = "",
     ) -> OverrideValidationResult:
         """Attempt to switch to MANUAL_OVERRIDE for a validated candidate service."""
         with self._lock:
@@ -93,14 +100,20 @@ class OverrideManager:
                     reasons=tuple(errors),
                 )
 
+            cleaned_reason = reason.strip() if isinstance(reason, str) else ""
             self._mode = ControlMode.MANUAL_OVERRIDE
             self._manual_service_id = target_service_id
             self._manual_category = category
+            self._manual_reason = cleaned_reason or None
+            detail = (
+                f"Manual override activated for '{target_service_id}' ({category})"
+                + (f": {cleaned_reason}" if cleaned_reason else ".")
+            )
             return OverrideValidationResult(
                 accepted=True,
                 mode=self._mode,
                 target_service_id=self._manual_service_id,
-                reasons=(f"Manual override activated for '{target_service_id}' ({category}).",),
+                reasons=(detail,),
             )
 
     def release_manual_override(self) -> OverrideValidationResult:
@@ -109,6 +122,7 @@ class OverrideManager:
             self._mode = ControlMode.AUTOMATIC
             self._manual_service_id = None
             self._manual_category = None
+            self._manual_reason = None
             return OverrideValidationResult(
                 accepted=True,
                 mode=self._mode,
@@ -182,6 +196,7 @@ class OverrideManager:
                     ),
                     hysteresis_bypassed=False,
                     cooldown_bypassed=False,
+                    override_reason=self._manual_reason,
                 )
 
             # Manual override is no longer valid -> revoke and perform immediate emergency failover!
@@ -189,6 +204,7 @@ class OverrideManager:
             self._mode = ControlMode.AUTOMATIC
             self._manual_service_id = None
             self._manual_category = None
+            self._manual_reason = None
 
             failover_decision = engine.recommend(
                 category=category,

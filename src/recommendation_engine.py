@@ -48,8 +48,10 @@ class RecommendationDecision:
     score_improvement: float | None
     hysteresis_bypassed: bool
     cooldown_bypassed: bool
+    cooldown_remaining_cycles: int = 0
     override_revoked: bool = False
     override_revocation_reason: str | None = None
+    override_reason: str | None = None
     no_eligible_reason: str | None = None
 
 
@@ -293,6 +295,11 @@ class RecommendationEngine:
             in_time_cooldown = (
                 cd_secs > 0.0 and self._last_switch_time is not None and (now_t - self._last_switch_time) < cd_secs
             )
+            remaining_cd = (
+                max(0, cd_cycles - cycles_since_switch + 1)
+                if (cd_cycles > 0 and cycles_since_switch is not None and cycles_since_switch <= cd_cycles)
+                else 0
+            )
             if in_cycle_cooldown or in_time_cooldown:
                 return RecommendationDecision(
                     cycle=cycle,
@@ -312,6 +319,7 @@ class RecommendationEngine:
                     score_improvement=improvement,
                     hysteresis_bypassed=False,
                     cooldown_bypassed=False,
+                    cooldown_remaining_cycles=remaining_cd,
                 )
 
             # Case 5: Normal QoS-aware switch
@@ -334,4 +342,5 @@ class RecommendationEngine:
                 score_improvement=improvement,
                 hysteresis_bypassed=False,
                 cooldown_bypassed=False,
+                cooldown_remaining_cycles=cd_cycles,
             )
