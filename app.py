@@ -393,6 +393,206 @@ def build_trend_chart(analytics: AnalyticsTracker) -> go.Figure:
     return _apply_dark_plotly_layout(fig, title="Latency & QoS Utility Trends Across Cycles", height=330)
 
 
+def build_candidate_ranking_chart(decision: RecommendationDecision) -> go.Figure:
+    """Create a horizontal stacked bar chart of weighted QoS utility across all eligible candidates."""
+    fig = go.Figure()
+    if not decision.ranked_candidates:
+        return _apply_dark_plotly_layout(fig, title="Eligible Candidate QoS Contributions (None Eligible)", height=320)
+
+    ordered = list(reversed(decision.ranked_candidates))
+    y_labels = [
+        f"★ {b.service_id}" if b.service_id == decision.selected_service_id else b.service_id
+        for b in ordered
+    ]
+    dims = [
+        ("latency", "Latency (w·q)", "#38bdf8"),
+        ("cost", "Cost (w·q)", "#10b981"),
+        ("availability", "Availability (w·q)", "#a855f7"),
+        ("reliability", "Reliability (w·q)", "#f59e0b"),
+    ]
+    for key, label, color in dims:
+        fig.add_trace(
+            go.Bar(
+                name=label,
+                y=y_labels,
+                x=[b.weighted_contributions[key] for b in ordered],
+                orientation="h",
+                marker_color=color,
+                hovertemplate="%{y}: %{x:.4f}<extra>" + label + "</extra>",
+            )
+        )
+
+    fig.update_layout(
+        barmode="stack",
+        xaxis=dict(range=[0, 1.08], title="Aggregate QoS Utility Q(s)"),
+        yaxis=dict(title=""),
+    )
+    return _apply_dark_plotly_layout(
+        fig,
+        title="All Eligible Candidates — Stacked QoS Contributions",
+        height=max(300, 56 * len(ordered) + 110),
+    )
+
+
+def build_pareto_scatter_chart(
+    registry: ServiceRegistry,
+    category: str,
+    decision: RecommendationDecision,
+    monitor: MonitoringEngine,
+    sla_config: SLAConfig,
+) -> go.Figure:
+    """Create a Latency vs. Cost scatter plot colored by health state with SLA latency boundary."""
+    services = registry.list_services(category=category)
+    states = monitor.get_current_states()
+    fig = go.Figure()
+
+    for state in HealthState:
+        group = [s for s in services if states.get(s.service_id, HealthState.HEALTHY) == state]
+        if not group:
+            continue
+        fig.add_trace(
+            go.Scatter(
+                x=[s.latency for s in group],
+                y=[s.cost for s in group],
+                mode="markers+text",
+                name=state.value,
+                text=[
+                    f"★ {s.service_id}" if s.service_id == decision.selected_service_id else s.service_id
+                    for s in group
+                ],
+                textposition="top center",
+                marker=dict(
+                    size=[18 if s.service_id == decision.selected_service_id else 12 for s in group],
+                    color=HEALTH_COLORS[state.value],
+                    symbol=["star" if s.service_id == decision.selected_service_id else "circle" for s in group],
+                    line=dict(color="#f8fafc", width=1.2),
+                ),
+                customdata=[[s.name, s.availability, s.reliability, s.operational_status] for s in group],
+                hovertemplate=(
+                    "<b>%{text}</b> (%{customdata[0]})<br>"
+                    "Latency: %{x:.2f} ms<br>"
+                    "Cost: $%{y:.4f}/call<br>"
+                    "Availability: %{customdata[1]:.2f}%<br>"
+                    "Reliability: %{customdata[2]:.2f}%<br>"
+                    "Status: %{customdata[3]}<extra></extra>"
+                ),
+            )
+        )
+
+    fig.add_vline(
+        x=sla_config.max_latency_ms,
+        line_dash="dash",
+        line_color="#ef4444",
+        annotation_text=f"SLA Max ({sla_config.max_latency_ms:.0f} ms)",
+        annotation_position="top left",
+    )
+    fig.update_xaxes(title_text="Latency (ms) — Lower is Better")
+    fig.update_yaxes(title_text="Unit Cost ($/call) — Lower is Better")
+    return _apply_dark_plotly_layout(fig, title="Latency vs. Cost Trade-Off & SLA Boundary", height=340)
+
+
+def build_sla_headroom_chart(
+    registry: ServiceRegistry,
+    category: str,
+    sla_config: SLAConfig,
+    monitor: MonitoringEngine,
+) -> go.Figure:
+    """Create a horizontal bar chart comparing each service's latency against the SLA limit."""
+    services = sorted(registry.list_services(category=category), key=lambda s: s.latency, reverse=True)
+    states = monitor.get_current_states()
+    colors = [HEALTH_COLORS[states.get(s.service_id, HealthState.HEALTHY).value] for s in services]
+
+    fig = go.Figure(
+        data=[
+            go.Bar(
+                y=[s.service_id for s in services],
+                x=[s.latency for s in services],
+                orientation="h",
+                marker_color=colors,
+                text=[f"{s.latency:.1f} ms" for s in services],
+                textposition="auto",
+                name="Observed Latency",
+            )
+        ]
+    )
+    fig.add_vline(
+        x=sla_config.max_latency_ms,
+        line_dash="dash",
+        line_color="#ef4444",
+        annotation_text=f"SLA Limit ({sla_config.max_latency_ms:.0f} ms)",
+        annotation_position="top right",
+    )
+    fig.add_vline(
+        x=0.80 * sla_config.max_latency_ms,
+        line_dash="dot",
+        line_color="#f59e0b",
+        annotation_text="80% Warn",
+        annotation_position="bottom right",
+    )
+    fig.update_xaxes(title_text="Latency (ms)")
+    return _apply_dark_plotly_layout(fig, title="Service Latency vs. SLA Threshold", height=340)
+
+
+def build_health_history_chart(analytics: AnalyticsTracker) -> go.Figure:
+    """Create a stacked area chart of fleet health state counts over decision cycles."""
+    points = analytics.get_trend_points()
+    fig = go.Figure()
+    if points:
+        cycles = [p.cycle for p in points]
+        series = [
+            ("HEALTHY", [p.healthy_count for p in points], HEALTH_COLORS[HealthState.HEALTHY.value]),
+            ("DEGRADED", [p.degraded_count for p in points], HEALTH_COLORS[HealthState.DEGRADED.value]),
+            ("CRITICAL", [p.critical_count for p in points], HEALTH_COLORS[HealthState.CRITICAL.value]),
+            ("DOWN", [p.down_count for p in points], HEALTH_COLORS[HealthState.DOWN.value]),
+        ]
+        for name, vals, color in series:
+            fig.add_trace(
+                go.Scatter(
+                    x=cycles,
+                    y=vals,
+                    mode="lines",
+                    name=name,
+                    stackgroup="health",
+                    line=dict(width=1.5, color=color),
+                )
+            )
+    fig.update_xaxes(title_text="Decision Cycle")
+    fig.update_yaxes(title_text="Service Count", dtick=1, rangemode="tozero")
+    return _apply_dark_plotly_layout(fig, title="Fleet Health Composition Over Cycles", height=320)
+
+
+def build_action_distribution_chart(analytics: AnalyticsTracker) -> go.Figure:
+    """Create a bar chart summarizing decision triggers/actions across recorded audit history."""
+    records = analytics.get_audit_records()
+    fig = go.Figure()
+    if records:
+        counts: dict[str, int] = {}
+        for r in records:
+            counts[r.action] = counts.get(r.action, 0) + 1
+        sorted_items = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        actions = [kv[0] for kv in sorted_items]
+        vals = [kv[1] for kv in sorted_items]
+        bar_colors = [
+            "#ef4444" if "EMERGENCY" in a or "NO_ELIGIBLE" in a or "REVOKED" in a
+            else "#a855f7" if "MANUAL" in a
+            else "#f59e0b" if "RETAINED_HYSTERESIS" in a or "RETAINED_COOLDOWN" in a
+            else "#10b981"
+            for a in actions
+        ]
+        fig.add_trace(
+            go.Bar(
+                x=vals,
+                y=actions,
+                orientation="h",
+                marker_color=bar_colors,
+                text=vals,
+                textposition="auto",
+            )
+        )
+    fig.update_xaxes(title_text="Cycle Count", dtick=1, rangemode="tozero")
+    return _apply_dark_plotly_layout(fig, title="Decision Trigger Frequency", height=280)
+
+
 def render_sidebar() -> dict[str, Any]:
     """Render sidebar control rail with grouped expanders for SLA, QoS, stability, override, and faults."""
     registry: ServiceRegistry = st.session_state.registry
@@ -899,6 +1099,8 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
         with ch_ov2:
             st.plotly_chart(build_selected_vs_alternative_chart(decision), use_container_width=True)
 
+        st.plotly_chart(build_candidate_ranking_chart(decision), use_container_width=True)
+
         col_comp, col_bounds = st.columns([1.45, 1.0])
         with col_comp:
             st.markdown("**Prior vs. Selected vs. Best Alternative**")
@@ -942,6 +1144,20 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
             st.plotly_chart(build_health_distribution_chart(health_dist), use_container_width=True)
         with t_col2:
             st.plotly_chart(build_trend_chart(analytics), use_container_width=True)
+
+        t_col3, t_col4 = st.columns(2)
+        with t_col3:
+            st.plotly_chart(
+                build_pareto_scatter_chart(registry, category, decision, monitor, params["sla_config"]),
+                use_container_width=True,
+            )
+        with t_col4:
+            st.plotly_chart(
+                build_sla_headroom_chart(registry, category, params["sla_config"], monitor),
+                use_container_width=True,
+            )
+
+        st.plotly_chart(build_health_history_chart(analytics), use_container_width=True)
 
         st.markdown(f"**Live {category} Service Fleet Telemetry**")
         render_fleet_cards(registry, category, decision, monitor)
@@ -1016,6 +1232,7 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
     with tab_audit:
         audit_records = analytics.get_audit_records()
         if audit_records:
+            st.plotly_chart(build_action_distribution_chart(analytics), use_container_width=True)
             f1, f2, f3 = st.columns([1.2, 1.2, 0.8])
             action_options = ["ALL"] + sorted({r.action for r in audit_records})
             service_options_filter = ["ALL"] + sorted(
