@@ -593,6 +593,86 @@ def build_action_distribution_chart(analytics: AnalyticsTracker) -> go.Figure:
     return _apply_dark_plotly_layout(fig, title="Decision Trigger Frequency", height=280)
 
 
+def build_availability_reliability_chart(
+    registry: ServiceRegistry,
+    category: str,
+    sla_config: SLAConfig,
+) -> go.Figure:
+    """Create a grouped bar chart comparing service availability and reliability against SLA floors."""
+    services = registry.list_services(category=category)
+    ids = [s.service_id for s in services]
+    avails = [s.availability for s in services]
+    rels = [s.reliability for s in services]
+
+    fig = go.Figure(
+        data=[
+            go.Bar(name="Availability (%)", x=ids, y=avails, marker_color="#38bdf8"),
+            go.Bar(name="Reliability (%)", x=ids, y=rels, marker_color="#10b981"),
+        ]
+    )
+    fig.add_hline(
+        y=sla_config.min_availability_pct,
+        line_dash="dash",
+        line_color="#f59e0b",
+        annotation_text=f"Min Avail ({sla_config.min_availability_pct:.2f}%)",
+        annotation_position="top left",
+    )
+    fig.add_hline(
+        y=sla_config.min_reliability_pct,
+        line_dash="dot",
+        line_color="#ef4444",
+        annotation_text=f"Min Rel ({sla_config.min_reliability_pct:.2f}%)",
+        annotation_position="bottom right",
+    )
+    low_y = max(0.0, min([sla_config.min_availability_pct, sla_config.min_reliability_pct, *avails, *rels], default=95.0) - 0.8)
+    fig.update_layout(barmode="group", yaxis=dict(range=[low_y, 100.1], title="Percentage (%)"))
+    return _apply_dark_plotly_layout(fig, title="Availability & Reliability vs. SLA Floors", height=320)
+
+
+def build_qos_heatmap_chart(decision: RecommendationDecision) -> go.Figure:
+    """Create a normalized QoS dimension heatmap across all eligible candidates."""
+    fig = go.Figure()
+    if not decision.ranked_candidates:
+        return _apply_dark_plotly_layout(fig, title="Normalized QoS Matrix Heatmap (None Eligible)", height=260)
+
+    ordered = list(reversed(decision.ranked_candidates))
+    y_labels = [
+        f"★ {b.service_id}" if b.service_id == decision.selected_service_id else b.service_id
+        for b in ordered
+    ]
+    x_labels = ["Norm Latency", "Norm Cost", "Norm Avail", "Norm Rel", "Total Q(s)"]
+    z_matrix = [
+        [
+            b.normalized_scores["latency"],
+            b.normalized_scores["cost"],
+            b.normalized_scores["availability"],
+            b.normalized_scores["reliability"],
+            b.total_score,
+        ]
+        for b in ordered
+    ]
+    text_matrix = [[f"{val:.3f}" for val in row] for row in z_matrix]
+
+    fig.add_trace(
+        go.Heatmap(
+            z=z_matrix,
+            x=x_labels,
+            y=y_labels,
+            text=text_matrix,
+            texttemplate="%{text}",
+            colorscale="Viridis",
+            zmin=0.0,
+            zmax=1.0,
+            colorbar=dict(title="Score"),
+        )
+    )
+    return _apply_dark_plotly_layout(
+        fig,
+        title="Eligible Candidates — Normalized Score Heatmap",
+        height=max(260, 48 * len(ordered) + 100),
+    )
+
+
 def render_sidebar() -> dict[str, Any]:
     """Render sidebar control rail with grouped expanders for SLA, QoS, stability, override, and faults."""
     registry: ServiceRegistry = st.session_state.registry
@@ -1157,12 +1237,20 @@ def render_dashboard_body(params: dict[str, Any]) -> None:
                 use_container_width=True,
             )
 
-        st.plotly_chart(build_health_history_chart(analytics), use_container_width=True)
+        t_col5, t_col6 = st.columns(2)
+        with t_col5:
+            st.plotly_chart(build_health_history_chart(analytics), use_container_width=True)
+        with t_col6:
+            st.plotly_chart(
+                build_availability_reliability_chart(registry, category, params["sla_config"]),
+                use_container_width=True,
+            )
 
         st.markdown(f"**Live {category} Service Fleet Telemetry**")
         render_fleet_cards(registry, category, decision, monitor)
 
     with tab_matrix:
+        st.plotly_chart(build_qos_heatmap_chart(decision), use_container_width=True)
         states = monitor.get_current_states()
         matrix_rows = []
         for rank, bd in enumerate(decision.ranked_candidates, start=1):
