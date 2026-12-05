@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
-import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import FrozenInstanceError
 
 import pytest
 
@@ -40,7 +41,7 @@ def test_registry_seeds_required_candidates_and_immutable_bounds() -> None:
     # Attempting to mutate baseline bounds mapping or dataclass must fail
     with pytest.raises(TypeError):
         registry.baseline_bounds["Compute"] = bounds_before  # type: ignore[index]
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError):
         bounds_before.latency = MetricBounds(0.0, 1.0)  # type: ignore[misc]
 
     # Inject extreme latency spike and availability drop; baseline bounds must remain unchanged
@@ -222,21 +223,14 @@ def test_monitoring_engine_four_states_deduplication_and_thread_safety() -> None
     assert monitor.cycle_count > snap7.cycle
 
     # Concurrent calls from multiple threads should not raise
-    errors: list[Exception] = []
+    def _worker() -> int:
+        for _ in range(10):
+            monitor.assess_once()
+        return 10
 
-    def _worker() -> None:
-        try:
-            for _ in range(10):
-                monitor.assess_once()
-        except Exception as exc:  # pragma: no cover
-            errors.append(exc)
-
-    threads = [threading.Thread(target=_worker) for _ in range(4)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert not errors
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda _: _worker(), range(4)))
+    assert sum(results) == 40
 
 
 def test_generate_synthetic_services_is_deterministic() -> None:
