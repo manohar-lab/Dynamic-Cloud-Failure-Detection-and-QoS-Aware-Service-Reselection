@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import threading
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from src.explainability import DecisionExplanation
 from src.monitoring_engine import HealthState
@@ -52,7 +52,7 @@ class MetricTrendPoint:
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class AnalyticsTracker:

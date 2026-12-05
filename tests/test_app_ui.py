@@ -9,7 +9,6 @@ from streamlit.testing.v1 import AppTest
 from src.override_manager import ControlMode
 from src.recommendation_engine import DecisionAction
 
-
 APP_PATH = str(Path(__file__).resolve().parent.parent / "app.py")
 
 

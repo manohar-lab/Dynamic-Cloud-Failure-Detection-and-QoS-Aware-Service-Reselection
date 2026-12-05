@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, replace
 from enum import Enum
-import threading
 
 from src.qos_evaluator import QoSWeights
-from src.recommendation_engine import DecisionAction, RecommendationDecision, RecommendationEngine
+from src.recommendation_engine import (
+    DecisionAction,
+    RecommendationDecision,
+    RecommendationEngine,
+)
 from src.service_registry import ServiceRegistry
 from src.sla_config import SLAConfig
 

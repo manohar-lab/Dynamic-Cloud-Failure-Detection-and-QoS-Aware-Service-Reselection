@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import math
 import threading
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
-from src.service_registry import CloudService, OPERATIONAL_DOWN, OPERATIONAL_UP, ServiceRegistry
+from src.service_registry import (
+    OPERATIONAL_DOWN,
+    OPERATIONAL_UP,
+    CloudService,
+    ServiceRegistry,
+)
 
 
 @dataclass(frozen=True)
@@ -21,7 +26,7 @@ class FaultEvent:
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class FailureSimulator:

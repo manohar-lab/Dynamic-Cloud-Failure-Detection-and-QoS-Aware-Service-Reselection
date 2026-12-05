@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import Enum
 import math
 import threading
 import time
+from dataclasses import dataclass
+from enum import Enum
 
 from src.qos_evaluator import QoSEvaluator, QoSScoreBreakdown, QoSWeights
-from src.service_registry import CloudService, ServiceRegistry
+from src.service_registry import ServiceRegistry
 from src.sla_config import DisqualificationRecord, EligibilityReport, SLAConfig
 
 

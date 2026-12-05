@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from enum import Enum
 import math
 import random
 import threading
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
+from enum import Enum
 from types import MappingProxyType
-from typing import Iterable, Mapping
 
 
 class ServiceCategory(str, Enum):

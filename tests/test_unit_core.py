@@ -10,7 +10,12 @@ import pytest
 
 from src.failure_simulator import FailureSimulator
 from src.monitoring_engine import HealthState, MonitoringEngine
-from src.qos_evaluator import QoSEvaluator, QoSWeights, normalize_benefit_metric, normalize_cost_metric
+from src.qos_evaluator import (
+    QoSEvaluator,
+    QoSWeights,
+    normalize_benefit_metric,
+    normalize_cost_metric,
+)
 from src.service_registry import (
     CloudService,
     MetricBounds,

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime, timezone
-from enum import Enum
 import math
 import threading
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import Enum
 
 from src.service_registry import CloudService, ServiceRegistry, is_service_operational
 from src.sla_config import SLAConfig
@@ -48,7 +48,7 @@ class MonitoringSnapshot:
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _is_finite(value: object) -> bool:

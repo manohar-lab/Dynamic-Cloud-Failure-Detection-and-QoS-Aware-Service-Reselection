@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import gc
 import os
-from pathlib import Path
 import random
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -21,9 +21,12 @@ from src.failure_simulator import FailureSimulator
 from src.monitoring_engine import MonitoringEngine
 from src.qos_evaluator import QoSEvaluator, QoSWeights
 from src.recommendation_engine import DecisionAction, RecommendationEngine
-from src.service_registry import ServiceCategory, ServiceRegistry, generate_synthetic_services
+from src.service_registry import (
+    ServiceCategory,
+    ServiceRegistry,
+    generate_synthetic_services,
+)
 from src.sla_config import SLAConfig
-
 
 SEED: int = 42
 OUTPUT_DIR = Path(__file__).resolve().parent
